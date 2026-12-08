@@ -1,0 +1,49 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application.name: chem-lab-backend
+  # Local default is an H2 file. On Heroku, the Java buildpack sets SPRING_DATASOURCE_URL/USERNAME/PASSWORD
+  # from the Postgres add-on, and those environment variables override these values.
+  datasource:
+    url: ${CHEMLAB_DATABASE_URL:jdbc:h2:file:./data/chemlab;MODE=PostgreSQL}
+    username: ${CHEMLAB_DATABASE_USER:sa}
+    password: ${CHEMLAB_DATABASE_PASSWORD:}
+  jpa:
+    hibernate.ddl-auto: update   # use Flyway migrations before production
+    open-in-view: false
+
+chemlab:
+  subscriptions-enabled: ${CHEMLAB_SUBSCRIPTIONS_ENABLED:false}
+  admin-token: ${CHEMLAB_ADMIN_TOKEN:}
+  allowed-origins: ${CHEMLAB_ALLOWED_ORIGINS:http://localhost:5173,capacitor://localhost,https://localhost}
+  feedback-per-device-per-day: 10
+  plans:
+    # Set real prices before launch (environment variables). Amounts are in LKR.
+    monthly:
+      name: "Monthly"
+      amount: ${CHEMLAB_PRICE_MONTHLY:0.00}
+      currency: LKR
+      recurrence: "1 Month"
+      duration: "Forever"
+      months: 1
+    yearly:
+      name: "Full A/L year"
+      amount: ${CHEMLAB_PRICE_YEARLY:0.00}
+      currency: LKR
+      recurrence: "1 Year"
+      duration: "Forever"
+      months: 12
+  payhere:
+    sandbox: ${PAYHERE_SANDBOX:true}
+    merchant-id: ${PAYHERE_MERCHANT_ID:}
+    merchant-secret: ${PAYHERE_MERCHANT_SECRET:}
+    return-url: ${PAYHERE_RETURN_URL:http://localhost:5173/#subscribe}
+    cancel-url: ${PAYHERE_CANCEL_URL:http://localhost:5173/#subscribe}
+    notify-url: ${PAYHERE_NOTIFY_URL:https://api.example.lk/api/webhooks/payhere}
+  revenuecat:
+    webhook-auth: ${REVENUECAT_WEBHOOK_AUTH:}
+  github:
+    repo: ${CHEMLAB_GITHUB_REPO:}          # e.g. hasitha/chem-lab
+    token: ${CHEMLAB_GITHUB_TOKEN:}        # fine-grained token with Issues: write on that repo only
+    label: student-suggestion

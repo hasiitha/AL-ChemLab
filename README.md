@@ -1,0 +1,47 @@
+# Chem Lab
+
+Virtual chemistry lab for the Sri Lankan GCE A/L practicals: all 45 practicals in the NIE handbook, played like a real lab session, with free labs and a subscription for the rest.
+
+```
+app/       Web app (Vite + TypeScript). Same build runs in the browser, on PC, and inside Capacitor for iOS and Android.
+backend/   Spring Boot 3 (Java 21): accounts, subscriptions, results, suggestions.
+docs/      ROADMAP (lab tracker), LAB_FORMAT, DEPLOY, PAYMENTS, IMPROVEMENTS.
+.github/   Workflows: web app to Pages, backend tests and Heroku deploy, Android builds.
+```
+
+## Run it
+
+```bash
+# Backend (H2 database in ./data by default)
+cd backend
+CHEMLAB_ADMIN_TOKEN=change-me-to-a-long-random-string mvn spring-boot:run
+
+# App, talking to the local backend
+cd app
+npm install
+VITE_API_BASE=http://localhost:8080 npm run dev     # leave VITE_API_BASE empty for offline demo mode
+```
+
+Tests: `cd backend && mvn test` (PayHere signing and verification, RevenueCat webhook, entitlements, suggestions, results).
+
+## Web, Google Play and App Store
+
+The same app ships three ways: a GitHub Pages website, an Android app (`app/android`) and an iOS app (`app/ios`), both made with Capacitor. Step-by-step setup, store signing and the pre-release checklist are in `docs/DEPLOY.md`.
+
+```bash
+cd app && npm run build && npx cap sync      # copy the web build into both native projects
+npx cap open android                          # Android Studio
+npx cap open ios                              # Xcode (macOS only)
+```
+
+## Configuration
+
+All secrets come from environment variables (see `backend/src/main/resources/application.yml`): database, admin token, PayHere merchant id and secret, RevenueCat webhook auth, optional GitHub repo and token for suggestions. Nothing secret is committed.
+
+## Subscriptions
+
+Off in v1 (every lab free). One switch turns them on at rollout: `CHEMLAB_SUBSCRIPTIONS_ENABLED=true` on the backend. See `docs/PAYMENTS.md`.
+
+## Status
+
+Version 0.1.0. Practical 19 is fully playable. The other 44 are listed and tracked in `docs/ROADMAP.md`.

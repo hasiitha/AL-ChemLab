@@ -1,0 +1,18 @@
+/** App-wide settings. Change these without touching the code. */
+export const CONFIG = {
+  appName: 'Chem Lab',
+  /**
+   * Subscriptions master switch. false (v1): every lab is free, no Subscribe tab, no paywall.
+   * When the app is connected to a backend, the backend's setting (GET /api/config) overrides this,
+   * so subscriptions can be switched on at rollout without a new app build.
+   */
+  subscriptionsEnabled: (import.meta.env.VITE_SUBSCRIPTIONS_ENABLED as string | undefined) === 'true',
+  /** Labs anyone can open without a subscription (only matters when subscriptions are on). */
+  freeLabs: ['p03', 'p04', 'p19'],
+  /** Backend base URL, e.g. https://api.example.lk. Empty means offline demo mode (no real payments). */
+  apiBase: (import.meta.env.VITE_API_BASE as string | undefined) ?? '',
+  plans: [
+    { id: 'monthly', name: 'Monthly', price: null as string | null, note: 'All 45 labs, cancel any time' },
+    { id: 'yearly', name: 'Full A/L year', price: null as string | null, note: 'All 45 labs for 12 months' },
+  ],
+};

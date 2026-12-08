@@ -1,0 +1,159 @@
+import './shell/shell.css';
+import { CONFIG } from './config';
+import { CATALOGUE, UNITS, type CatalogueEntry } from './catalogue/labs';
+import { LAB_LOADERS } from './labs/registry';
+import { canOpen, clearDemo, getEntitlements, subscribe, type Customer, type Entitlements } from './services/entitlements';
+import { bestFor, clearState, loadState, recordResult, results, saveState } from './services/progress';
+import { flushOutbox, queued, sendFeedback, type FeedbackKind } from './services/feedback';
+import { online } from './services/api';
+import { loadSettings } from './services/settings';
+import type { LabResult, LabRuntime } from './engine/types';
+
+const APP_VERSION = '0.1.1';
+const app = document.getElementById('app')!;
+const labHost = document.getElementById('labHost')!;
+let ent: Entitlements = { active: false, plan: null, expiresAt: null };
+let unit = 'All';
+let running: LabRuntime | null = null;
+
+const esc = (t: unknown) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+function toast(msg: string) { const t = document.getElementById('shToast')!; t.textContent = msg; t.style.display = 'block'; setTimeout(() => { t.style.display = 'none'; }, 3500); }
+
+function header(active: string) {
+  const link = (h: string, label: string) => `<a href="#${h}" ${active === h ? 'aria-current="page"' : ''}>${label}</a>`;
+  return `<header class="sh-top"><div><h1>${CONFIG.appName}</h1><p>GCE A/L Chemistry practicals · 45 virtual labs</p></div><nav class="sh-nav" aria-label="Main">${link('labs', 'Labs')}${CONFIG.subscriptionsEnabled ? link('subscribe', ent.active ? 'My plan' : 'Subscribe') : ''}${link('improve', 'Suggest a change')}</nav></header>`;
+}
+
+function tagsFor(e: CatalogueEntry, best: LabResult | undefined) {
+  const free = CONFIG.subscriptionsEnabled && CONFIG.freeLabs.includes(e.id);
+  const t: string[] = [];
+  if (e.status === 'coming') t.push('<span class="tag soon">Coming soon</span>');
+  if (free) t.push('<span class="tag free">Free</span>');
+  else if (!canOpen(e.id, ent)) t.push('<span class="tag lock">Subscribers</span>');
+  if (best) t.push(`<span class="tag done">Done · calc ${best.calcScore}/${best.calcOutOf}</span>`);
+  return t.join('');
+}
+
+async function catalogueScreen() {
+  const all = await results();
+  const list = CATALOGUE.filter((e) => unit === 'All' || e.unit === unit);
+  const ready = CATALOGUE.filter((e) => e.status === 'ready').length;
+  app.innerHTML = header('labs') + `<main class="sh-main">
+    <div class="sh-banner"><span>${!CONFIG.subscriptionsEnabled ? '<b>Every lab is free</b> while we launch. Tell us what to improve.' : ent.active ? `Subscribed${ent.demo ? ' (demo on this device)' : ''}: <b>all labs unlocked</b>` : `<b>${CONFIG.freeLabs.length} labs free.</b> Subscribe to unlock the rest.`}</span><span class="sh-note">${ready} of 45 labs playable now · more added every release</span></div>
+    <div class="sh-filters" role="group" aria-label="Filter by unit">${['All', ...UNITS].map((u) => `<button type="button" data-unit="${esc(u)}" aria-pressed="${u === unit}">${esc(u)}</button>`).join('')}</div>
+    <div class="sh-grid">${list.map((e) => `<button type="button" class="sh-card" data-lab="${e.id}"><span class="n">${e.number}</span><span class="t">${esc(e.title)}</span><span class="u">${esc(e.unit)}</span><span class="tags">${tagsFor(e, bestFor(all, e.id))}</span></button>`).join('')}</div>
+  </main>`;
+}
+
+function subscribeScreen() {
+  const plans = CONFIG.plans.map((p) => `<div class="sh-plan"><span class="p">${esc(p.name)}</span><span>${p.price ? esc(p.price) : 'Price set at launch'}</span><span class="sh-note">${esc(p.note)}</span><button class="sh-btn go" type="button" data-plan="${p.id}">${ent.active ? 'Switch to this plan' : 'Subscribe'}</button></div>`).join('');
+  app.innerHTML = header('subscribe') + `<main class="sh-main"><section class="sh-panel">
+    <h2>${ent.active ? 'Your plan' : 'Unlock every lab'}</h2>
+    ${ent.active ? `<p class="sh-ok">Active: ${esc(ent.plan)}${ent.expiresAt ? ' · renews or ends ' + esc(new Date(ent.expiresAt).toLocaleDateString()) : ''}${ent.demo ? ' · demo unlock on this device only' : ''}</p>` : ''}
+    <p>Practicals ${CONFIG.freeLabs.map((id) => Number(id.slice(1))).join(', ')} are free. A subscription opens all 45, including every new lab as it is released, with practice and exam modes and your results saved.</p>
+    <div class="sh-plans">${plans}</div>
+    <p class="sh-note">${online() ? 'On the web you pay securely through PayHere. In the iPhone and Android apps you pay through the App Store or Google Play.' : 'Demo mode: no backend is connected, so subscribing only unlocks the labs on this device. No payment is taken.'}</p>
+    ${ent.demo ? '<button class="sh-btn" type="button" data-clear-demo="1">Remove demo unlock</button>' : ''}
+  </section></main>`;
+}
+
+async function improveScreen(sent: '' | 'sent' | 'queued' = '') {
+  const waiting = await queued();
+  const labOpts = CATALOGUE.map((e) => `<option value="${e.id}">${e.number}. ${esc(e.title.length > 60 ? e.title.slice(0, 57) + '…' : e.title)}</option>`).join('');
+  app.innerHTML = header('improve') + `<main class="sh-main"><section class="sh-panel">
+    <h2>Suggest a change</h2>
+    <p>Found a mistake, want a lab to work differently, or need a new feature? Tell us here. Suggestions are reviewed every week, and the ones we take on go into the next update.</p>
+    ${sent ? `<p class="sh-ok" role="status">${sent === 'sent' ? 'Thank you! Your suggestion was sent.' : 'Thank you! Your suggestion is saved and will be sent when the app is online.'}</p>` : ''}
+    <form id="fb" novalidate>
+      <div class="sh-field"><label for="fbKind">What kind of change?</label><select id="fbKind"><option value="improvement">Improve how something works</option><option value="bug">Something is wrong or broken</option><option value="content">Chemistry content (steps, readings, answers)</option><option value="new-lab">A new lab or feature</option></select></div>
+      <div class="sh-field" style="margin-top:12px"><label for="fbLab">Which lab? (optional)</label><select id="fbLab"><option value="">Not about one lab</option>${labOpts}</select></div>
+      <div class="sh-field" style="margin-top:12px"><label for="fbTitle">Short title</label><input id="fbTitle" maxlength="120" autocomplete="off" placeholder="e.g. Let me zoom in on the burette scale"></div>
+      <div class="sh-field" style="margin-top:12px"><label for="fbDetails">Details</label><textarea id="fbDetails" maxlength="4000" placeholder="What happened, what you expected, and why it matters to you."></textarea></div>
+      <div class="sh-field" style="margin-top:12px"><label for="fbContact">Email, if you want a reply (optional)</label><input id="fbContact" type="email" maxlength="200" autocomplete="email"></div>
+      <p class="sh-err" id="fbErr"></p>
+      <button class="sh-btn go" type="submit">Send suggestion</button>
+    </form>
+    ${waiting ? `<p class="sh-note">${waiting} suggestion${waiting > 1 ? 's' : ''} waiting to be sent.</p>` : ''}
+    <p class="sh-note">Please don’t include passwords or other private details.</p>
+  </section></main>`;
+}
+
+/** PayHere needs the payer's name and contact details. Shown only when a real backend is connected. */
+function payForm(planId: string) {
+  const plan = CONFIG.plans.find((p) => p.id === planId)!;
+  const f = (id: string, label: string, type = 'text', ac = '') => `<div class="sh-field" style="margin-top:10px"><label for="${id}">${label}</label><input id="${id}" type="${type}" autocomplete="${ac}" maxlength="120"></div>`;
+  app.innerHTML = header('subscribe') + `<main class="sh-main"><section class="sh-panel"><h2>${esc(plan.name)} plan</h2><p class="sh-note">PayHere asks for these details for card payments. You will enter your card on PayHere’s secure page.</p>
+    <form id="pay" data-pay-plan="${esc(planId)}" novalidate>${f('pFirst', 'First name', 'text', 'given-name')}${f('pLast', 'Last name', 'text', 'family-name')}${f('pEmail', 'Email', 'email', 'email')}${f('pPhone', 'Mobile number', 'tel', 'tel')}${f('pAddr', 'Address', 'text', 'street-address')}${f('pCity', 'City', 'text', 'address-level2')}
+    <p class="sh-err" id="payErr"></p><button class="sh-btn go" type="submit">Continue to PayHere</button></form></section></main>`;
+}
+async function submitPay() {
+  const v = (id: string) => (document.getElementById(id) as HTMLInputElement).value.trim();
+  const err = document.getElementById('payErr')!;
+  const c: Customer = { firstName: v('pFirst'), lastName: v('pLast'), email: v('pEmail'), phone: v('pPhone'), address: v('pAddr'), city: v('pCity') };
+  if (Object.values(c).some((x) => !x)) { err.textContent = 'Fill in every field.'; return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.email)) { err.textContent = 'That email address doesn’t look right.'; return; }
+  if (!/^\+?[0-9 ]{9,15}$/.test(c.phone)) { err.textContent = 'Enter a mobile number like 0771234567.'; return; }
+  try { await subscribe((document.getElementById("pay") as HTMLElement).dataset.payPlan!, c); } catch { err.textContent = 'Could not start the payment. Check your connection and try again.'; }
+}
+
+async function openLab(id: string): Promise<void> {
+  const e = CATALOGUE.find((x) => x.id === id);
+  if (!e) return route('labs');
+  if (!canOpen(id, ent)) { location.hash = 'subscribe'; toast('This lab is for subscribers.'); return; }
+  const loader = LAB_LOADERS[id];
+  if (!loader || e.status !== 'ready') { toast(`Practical ${e.number} is coming soon.`); location.hash = 'labs'; return; }
+  app.innerHTML = '<main class="sh-main"><p class="sh-note">Opening the lab…</p></main>';
+  const { data, mount } = await loader();
+  app.innerHTML = '';
+  running = mount(labHost, data, {
+    saved: await loadState(id),
+    save: (s) => { void saveState(id, s); },
+    finish: (r) => { void recordResult(r); },
+    exit: () => { location.hash = 'labs'; },
+  });
+}
+
+function closeLab() { if (running) { running.unmount(); running = null; labHost.className = ''; } }
+
+async function route(h: string = location.hash.slice(1) || 'labs'): Promise<void> {
+  closeLab();
+  window.scrollTo(0, 0);
+  if (h.startsWith('lab-')) return openLab(h.slice(4));
+  if (h === 'subscribe') { if (!CONFIG.subscriptionsEnabled) { location.hash = 'labs'; return; } return subscribeScreen(); }
+  if (h === 'improve') return improveScreen();
+  return catalogueScreen();
+}
+
+app.addEventListener('click', async (ev) => {
+  const t = ev.target as HTMLElement;
+  const card = t.closest<HTMLElement>('[data-lab]');
+  if (card) { location.hash = 'lab-' + card.dataset.lab; return; }
+  const u = t.closest<HTMLElement>('[data-unit]');
+  if (u) { unit = u.dataset.unit!; return catalogueScreen(); }
+  const plan = t.closest<HTMLElement>('[data-plan]');
+  if (plan) {
+    if (online()) { payForm(plan.dataset.plan!); return; }
+    await subscribe(plan.dataset.plan!); ent = await getEntitlements(); toast('Demo unlock on this device. No payment taken.'); subscribeScreen();
+    return;
+  }
+  if (t.closest('[data-clear-demo]')) { await clearDemo(); ent = await getEntitlements(); subscribeScreen(); }
+});
+
+app.addEventListener('submit', async (ev) => {
+  if ((ev.target as HTMLElement).id === 'pay') { ev.preventDefault(); return submitPay(); }
+  if ((ev.target as HTMLElement).id !== 'fb') return;
+  ev.preventDefault();
+  const v = (id: string) => (document.getElementById(id) as HTMLInputElement).value.trim();
+  const err = document.getElementById('fbErr')!;
+  if (v('fbTitle').length < 4) { err.textContent = 'Give your suggestion a short title.'; return; }
+  if (v('fbDetails').length < 10) { err.textContent = 'Add a few words of detail so we can act on it.'; return; }
+  if (v('fbContact') && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v('fbContact'))) { err.textContent = 'That email address doesn’t look right.'; return; }
+  const res = await sendFeedback({ kind: v('fbKind') as FeedbackKind, labId: v('fbLab') || null, title: v('fbTitle'), details: v('fbDetails'), contact: v('fbContact'), appVersion: APP_VERSION, createdAt: new Date().toISOString() });
+  void improveScreen(res);
+});
+app.addEventListener('input', (ev) => { if ((ev.target as HTMLElement).closest('#fb')) { const e = document.getElementById('fbErr'); if (e) e.textContent = ''; } });
+
+window.addEventListener('hashchange', () => { void route(); });
+(async () => { await loadSettings(); ent = await getEntitlements(); void flushOutbox(); await route(); })();
+
+export { clearState };

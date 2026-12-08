@@ -1,0 +1,13 @@
+spring:
+  datasource.url: jdbc:h2:mem:test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+  jpa.hibernate.ddl-auto: create-drop
+chemlab:
+  subscriptions-enabled: true
+  admin-token: test-admin-token-0123456789abcdef
+  allowed-origins: http://localhost:5173
+  feedback-per-device-per-day: 3
+  plans:
+    monthly: { name: "Monthly", amount: 500.00, currency: LKR, recurrence: "1 Month", duration: "Forever", months: 1 }
+  payhere: { sandbox: true, merchant-id: "1211149", merchant-secret: "secret-xyz", return-url: "r", cancel-url: "c", notify-url: "n" }
+  revenuecat: { webhook-auth: "Bearer rc-test" }
+  github: { repo: "", token: "", label: student-suggestion }
